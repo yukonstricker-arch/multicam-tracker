@@ -1,0 +1,16 @@
+# Recordings of real people and plates: never commit
+data/
+videos/
+
+# Camera logins go in a copy of config.yaml, run with --config
+config.local.yaml
+.env
+
+# Downloaded on first run
+*.pt
+
+*.log
+__pycache__/
+*.pyc
+.venv/
+venv/

@@ -1,0 +1,35 @@
+# Cameras: any OpenCV source. RTSP URL, video file path, or webcam index (0, 1, ...).
+cameras:
+  - id: gate
+    source: 0
+  # - id: lot_north
+  #   source: "rtsp://user:pass@192.168.1.50:554/stream1"
+  # - id: test_clip
+  #   source: "videos/sample.mp4"
+
+device: auto            # auto | cpu | cuda:0
+detector_weights: yolo11n.pt          # auto-downloads; COCO person + vehicles
+plate_weights: null                   # optional YOLO plate model .pt; null = search vehicle crop with OCR
+reid_weights: models/osnet_x0_25_msmt17.onnx   # OSNet person re-ID; falls back to colour histograms if missing
+
+detect_every_n_frames: 1
+min_det_conf: 0.4
+
+plates:
+  min_votes: 3          # a plate is only confirmed after this many agreeing reads
+  min_ocr_conf: 0.5
+  pattern: "^[A-Z0-9]{4,8}$"   # tighten to your region's format to reject garbage reads
+
+reid:
+  match_threshold: 0.60   # cosine similarity needed to link a person across cameras
+  ambiguity_margin: 0.06  # if the top-2 identities are this close, don't guess: mark "uncertain"
+  track_timeout: 3.0      # seconds a track can vanish before its ID link is dropped
+  min_track_frames: 8     # embed only tracks seen this long (filters flicker)
+  gallery_ema: 0.9        # how slowly each identity's appearance model updates
+  max_gap_seconds: 1800   # identities unseen this long can't be matched
+
+database: data/tracker.db
+snapshots_dir: data/snapshots
+dashboard:
+  host: 127.0.0.1
+  port: 8080
