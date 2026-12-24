@@ -1,6 +1,6 @@
 ultralytics>=8.3
 onnxruntime>=1.18
-easyocr>=1.7
+fast-alpr>=0.4
 opencv-python>=4.9
 flask>=3.0
 pyyaml>=6.0

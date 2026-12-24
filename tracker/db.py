@@ -6,12 +6,13 @@ from pathlib import Path
 
 import numpy as np
 
+from .plates import canonical, clean
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS identities (gid INTEGER PRIMARY KEY AUTOINCREMENT, emb BLOB, last REAL, label TEXT);
 CREATE TABLE IF NOT EXISTS sightings (id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, cam TEXT, track INTEGER,
     kind TEXT, gid INTEGER, plate TEXT, status TEXT, snapshot TEXT);
 CREATE TABLE IF NOT EXISTS plate_fixes (wrong TEXT PRIMARY KEY, right TEXT);
-CREATE TABLE IF NOT EXISTS forced_links (cam TEXT, track INTEGER, gid INTEGER, PRIMARY KEY (cam, track));
 CREATE TABLE IF NOT EXISTS forbidden_links (cam TEXT, track INTEGER, gid INTEGER);
 CREATE TABLE IF NOT EXISTS watchlist (plate TEXT PRIMARY KEY, note TEXT);
 CREATE INDEX IF NOT EXISTS ix_sight_gid ON sightings(gid);
@@ -27,6 +28,9 @@ class DB:
         self.lock = threading.Lock()
         with self.lock:
             self.conn.executescript(SCHEMA)
+            # Track numbers restart at 1 on every run, so old bans would hit unrelated people.
+            self.conn.execute("DELETE FROM forbidden_links")
+            self.conn.commit()
 
     def q(self, sql, args=(), one=False):
         with self.lock:
@@ -54,16 +58,17 @@ class DB:
             self.conn.commit()
 
     # corrections
-    def forced_gid(self, cam, track):
-        r = self.q("SELECT gid FROM forced_links WHERE cam=? AND track=?", (cam, track), one=True)
-        return r["gid"] if r else None
-
     def forbidden_gids(self, cam, track):
         return {r["gid"] for r in self.q("SELECT gid FROM forbidden_links WHERE cam=? AND track=?", (cam, track))}
 
     def fix_plate(self, plate):
         r = self.q("SELECT right FROM plate_fixes WHERE wrong=?", (plate,), one=True)
         return r["right"] if r else plate
+
+    def add_plate_fix(self, wrong, right):
+        wrong, right = clean(wrong), clean(right)
+        self.q("INSERT OR REPLACE INTO plate_fixes VALUES (?, ?)", (wrong, right))
+        self.q("UPDATE sightings SET plate=? WHERE plate=?", (right, wrong))
 
     def merge_identities(self, keep, drop):
         self.q("UPDATE sightings SET gid=? WHERE gid=?", (keep, drop))
@@ -79,6 +84,12 @@ class DB:
         self.q("INSERT INTO sightings (ts, cam, track, kind, gid, plate, status, snapshot) VALUES (?,?,?,?,?,?,?,?)",
                (time.time(), cam, track, kind, gid, plate, status, snapshot))
 
+    def watch(self, plate, note=""):
+        self.q("INSERT OR REPLACE INTO watchlist VALUES (?, ?)", (clean(plate), note))
+
     def on_watchlist(self, plate):
-        r = self.q("SELECT note FROM watchlist WHERE plate=?", (plate,), one=True)
-        return r["note"] if r else None
+        """The note for a watched plate, or None. Lookalikes such as O and 0 count as equal."""
+        for r in self.q("SELECT plate, note FROM watchlist"):
+            if canonical(r["plate"]) == canonical(plate):
+                return r["note"]
+        return None

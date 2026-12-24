@@ -6,6 +6,7 @@
 import argparse
 import threading
 import time
+import traceback
 from pathlib import Path
 
 import cv2
@@ -84,6 +85,16 @@ def worker(cam, cfg, db, gallery, gallery_lock, embedder, embed_lock, plates, pl
         state[cam.id]["annotated"] = annotated
 
 
+def keep_running(cam, *args):
+    """One bad frame must not silently end a camera: log the error and start its worker again."""
+    while True:
+        try:
+            worker(cam, *args)
+        except Exception:  # noqa: BLE001
+            print(f"[{cam.id}] worker crashed, restarting\n{traceback.format_exc()}")
+            time.sleep(2)
+
+
 def draw(img, box, text, color):
     x1, y1, x2, y2 = box.astype(int)
     cv2.rectangle(img, (x1, y1), (x2, y2), color, 2)
@@ -100,14 +111,15 @@ def main():
     snaps.mkdir(parents=True, exist_ok=True)
     gallery = Gallery(cfg["reid"], db)
     embedder = Embedder(cfg["reid_weights"], cfg["device"])
-    plates = PlateReader(cfg["plates"], cfg["device"], cfg.get("plate_weights"))
+    plates = PlateReader(cfg["plates"], cfg["device"])
     locks = threading.Lock(), threading.Lock(), threading.Lock()
     state = {}
+    CameraDetector(cfg["detector_weights"], cfg["device"], cfg["min_det_conf"])  # download once, before the threads start
 
     for c in cfg["cameras"]:
         cam = Camera(c["id"], c["source"]).start()
         state[cam.id] = {"annotated": None}
-        threading.Thread(target=worker, daemon=True, name=f"work-{cam.id}",
+        threading.Thread(target=keep_running, daemon=True, name=f"work-{cam.id}",
                          args=(cam, cfg, db, gallery, locks[0], embedder, locks[1], plates, locks[2], state, snaps)).start()
 
     def flush_loop():
@@ -119,7 +131,7 @@ def main():
 
     d = cfg["dashboard"]
     print(f"Dashboard: http://{d['host']}:{d['port']}")
-    create_app(state, db, gallery, snaps.resolve()).run(host=d["host"], port=d["port"], threaded=True)
+    create_app(state, db, gallery, locks[0], snaps.resolve()).run(host=d["host"], port=d["port"], threaded=True)
 
 
 if __name__ == "__main__":

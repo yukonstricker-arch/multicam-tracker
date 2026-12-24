@@ -1,27 +1,54 @@
 # Multicam Tracker
 
-Reads license plates and follows people across several cameras at once, with a local web dashboard.
+Reads license plates and follows people across several cameras at once. Everything runs on your own computer, with a live dashboard in the browser.
 
-![The dashboard with two demo cameras](docs/dashboard.jpg)
+![The dashboard with three demo cameras](docs/dashboard.jpg)
 
-*Demo: two short clips made from the sample photo that ships with Ultralytics, not real camera footage. `EMSES` is a mistake: it read the lettering on the bus as a plate. See Limits.*
+*Demo clips made from public sample photos. The plate is made up and painted onto the car.*
 
-## Run
+## What it does
+
+- **Several cameras at once.** Webcams, RTSP cameras and video files, each on its own thread. Dropped streams reconnect.
+- **Reads plates.** One model finds the plate, a second one reads it. A plate is only saved after 3 reads agree.
+- **Follows people between cameras.** Each person is matched by how they look, not by their face. If two people are too close to call, it says "uncertain" and does not guess.
+- **Takes corrections.** Fix a misread plate, merge two IDs that are the same person, or undo a wrong match, all from the dashboard.
+- **Watchlist.** Get an alert when a plate you added shows up.
+
+## Plate reading accuracy
+
+Measured on the public [OpenALPR benchmark](https://github.com/openalpr/benchmarks), using one photo per car:
+
+| Photos | Read correctly | Wrong | No answer |
+| --- | --- | --- | --- |
+| US cars (222) | 198 (89%) | 18 | 6 |
+| European cars (108) | 105 (97%) | 3 | 0 |
+| **All (330)** | **303 (92%)** | **21** | **6** |
+
+O, Q and 0 count as the same character here, and so do I and 1, because many plates print them the same way. These are clear photos taken fairly close up, so expect lower numbers at night, from far away or with motion blur. The plate models are pretrained, and I can't rule out that they saw some of these photos in training.
+
+To run it yourself:
+
+```
+git clone https://github.com/openalpr/benchmarks
+python benchmark.py benchmarks/endtoend/us benchmarks/endtoend/eu
+```
+
+## Run it
 
 You need Python 3.10 or newer and a few GB of free disk space, mostly for PyTorch.
 
 ```
+git clone https://github.com/yukonstricker-arch/multicam-tracker
+cd multicam-tracker
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
 python run.py
 ```
 
-On Mac or Linux, use `source .venv/bin/activate` for the second line.
+On Mac or Linux, use `source .venv/bin/activate` instead of the `.venv\Scripts\activate` line.
 
-Then open http://127.0.0.1:8080. It uses your webcam by default. Press Ctrl+C to stop.
-
-The first start is slow because it downloads the YOLO and EasyOCR models. The person matching model (OSNet) is already in `models/`. A GPU helps a lot with more than 2 cameras.
+Then open http://127.0.0.1:8080. It uses your webcam by default. Press Ctrl+C to stop. The first start takes longer because it downloads the detection and plate models.
 
 ## Add your cameras
 
@@ -34,27 +61,34 @@ python run.py --config config.local.yaml
 
 The dashboard has no login. Leave `host` on `127.0.0.1` so only your own computer can open it.
 
-## What stays out of git
-
-`.gitignore` skips `data/` (the database and photos of people and plates), `videos/`, logs and `config.local.yaml`.
-
 ## How it works
 
-- **Per camera:** a reader thread keeps the newest frame; a worker runs YOLO + ByteTrack to detect and track people and vehicles.
-- **Plates:** EasyOCR reads each vehicle many times. A plate only counts once `min_votes` reads agree character by character, which removes most single-frame misreads. For better accuracy set `plate_weights` to a YOLO plate-detector model.
-- **People across cameras:** each person track gets an OSNet appearance embedding and is matched to a shared gallery. If two identities score too close together, the person is marked `uncertain` rather than guessed.
-- **Learning:** identity embeddings update with every confident sighting. Your corrections in the dashboard are saved and enforced from then on:
-  - *Fix misread*: maps a wrong plate to the right one, both for past records and future reads.
-  - *Same person*: merges two IDs.
-  - *Wrong match*: splits a sighting off and bans that link.
-- **Watchlist:** plates you add get flagged in the log and printed to the console.
+| Step | Tool |
+| --- | --- |
+| Find people and vehicles, follow them within one camera | YOLO11 + ByteTrack |
+| Find and read plates | [fast-alpr](https://github.com/ankandrew/fast-alpr), then a vote per character across frames |
+| Match people between cameras | OSNet, compared against one shared list of everyone seen |
+| Store sightings and corrections | SQLite |
+| Dashboard | Flask |
+
+A person's stored look updates each time they are matched. Plate fixes and merged IDs are kept after a restart. "Wrong match" lasts until you restart.
+
+## Tests
+
+The tests need no camera and no model downloads:
+
+```
+python -m unittest discover tests
+```
 
 ## Limits
 
-No system like this is error-free. Re-ID breaks down when people change clothes, are partly hidden, or look alike, and plates fail at night, at steep angles, with motion blur, or at low resolution. Without a plate detector model in `plate_weights`, it also reads other lettering on vehicles as plates. Tune `match_threshold` and `ambiguity_margin` on your own footage, and treat matches as leads to check, not proof.
+- People are matched mostly by body and clothing. Someone who changes clothes can get a new ID, and people dressed alike can be mixed up.
+- Person matching has only been tried on a webcam and demo clips. It has no accuracy score yet.
+- Treat every match as a lead to check, not as proof.
 
-Recording people and plates is regulated (GDPR, CCPA, BIPA and local CCTV laws). Post signage, keep data only as long as you need it, and keep it on private systems.
+Many places have laws about recording people and plates. Tell people they are being recorded and only keep what you need. Photos and the database stay in `data/`, which git ignores.
 
-## Credits
+## Credits and license
 
-The OSNet model file comes from [anriha/osnet_x0_25_msmt17](https://huggingface.co/anriha/osnet_x0_25_msmt17) (MIT). Detection uses [Ultralytics YOLO](https://github.com/ultralytics/ultralytics), which is AGPL-3.0, so check its terms before sharing or selling anything built on this.
+Released under [AGPL-3.0](LICENSE), the license of [Ultralytics YOLO](https://github.com/ultralytics/ultralytics), which this uses. The OSNet file in `models/` comes from [anriha/osnet_x0_25_msmt17](https://huggingface.co/anriha/osnet_x0_25_msmt17) (MIT). The demo photos come from Ultralytics and the OpenALPR benchmark.

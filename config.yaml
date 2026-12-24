@@ -9,16 +9,19 @@ cameras:
 
 device: auto            # auto | cpu | cuda:0
 detector_weights: yolo11n.pt          # auto-downloads; COCO person + vehicles
-plate_weights: null                   # optional YOLO plate model .pt; null = search vehicle crop with OCR
 reid_weights: models/osnet_x0_25_msmt17.onnx   # OSNet person re-ID; falls back to colour histograms if missing
 
 detect_every_n_frames: 1
 min_det_conf: 0.4
 
 plates:
+  detector_model: yolo-v9-t-384-license-plate-end2end   # finds the plate; auto-downloads
+  ocr_model: cct-s-v2-global-model                      # reads it; auto-downloads
+  min_plate_conf: 0.4
+  min_ocr_conf: 0.7
+  track_timeout: 3.0    # seconds a vehicle can vanish before its plate is forgotten
   min_votes: 3          # a plate is only confirmed after this many agreeing reads
-  min_ocr_conf: 0.5
-  pattern: "^[A-Z0-9]{4,8}$"   # tighten to your region's format to reject garbage reads
+  pattern: "^[A-Z0-9]{4,10}$"   # tighten to your region's format to reject more bad reads
 
 reid:
   match_threshold: 0.60   # cosine similarity needed to link a person across cameras

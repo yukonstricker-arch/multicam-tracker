@@ -3,7 +3,7 @@
 Each local track (camera, track_id) builds an averaged appearance embedding over its first
 frames before any decision is made. A global gallery holds one identity per real person.
 Matching rules, in order:
-  1. Operator corrections in the DB win (forced links / forbidden links).
+  1. Operator corrections win: a track is never linked to an identity marked as a wrong match.
   2. A local track already linked keeps its identity, even through short detection dropouts.
   3. Otherwise match by cosine similarity, but only when the best match is clearly better than
      the runner-up. Close calls are marked uncertain instead of guessed.
@@ -92,9 +92,6 @@ class Gallery:
         t["sum"] += emb
         t["seen"] = now
 
-        forced = self.db.forced_gid(cam_id, track_id)
-        if forced is not None:
-            self.links[key] = forced
         if key in self.links:
             gid = self.links[key]
             self._learn(gid, emb)
@@ -110,7 +107,7 @@ class Gallery:
                 if c == cam_id and tid != track_id and now - self.tracks.get((c, tid), {"seen": 0})["seen"] < 0.5}
         scores = sorted(
             ((float(avg @ ident["emb"]), gid) for gid, ident in self.identities.items()
-             if gid not in banned and gid not in busy and now - ident["last"] < self.cfg["max_gap_seconds"]),
+             if ident["emb"].shape == avg.shape and gid not in banned and gid not in busy and now - ident["last"] < self.cfg["max_gap_seconds"]),
             reverse=True,
         )
         if scores and scores[0][0] >= self.cfg["match_threshold"]:
@@ -148,8 +145,11 @@ class Gallery:
 
     def merge(self, keep, drop):
         """Operator says two identities are the same person."""
-        if drop in self.identities and keep in self.identities:
-            self._learn(keep, self.identities.pop(drop)["emb"])
+        if keep == drop or keep not in self.identities:
+            return
+        gone = self.identities.pop(drop, None)
+        if gone is not None and gone["emb"].shape == self.identities[keep]["emb"].shape:
+            self._learn(keep, gone["emb"])
         for k, g in self.links.items():
             if g == drop:
                 self.links[k] = keep

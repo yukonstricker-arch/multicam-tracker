@@ -1,4 +1,5 @@
 """Threaded camera reader: always holds the newest frame, reconnects on failure."""
+import re
 import threading
 import time
 
@@ -10,6 +11,7 @@ class Camera:
         self.id = cam_id
         self.source = int(source) if str(source).isdigit() else source
         self.is_file = isinstance(self.source, str) and not self.source.lower().startswith(("rtsp", "http"))
+        self.safe_source = re.sub(r"//[^/]*@", "//***@", str(source))  # never log camera passwords
         self._frame = None
         self._seq = 0
         self._lock = threading.Lock()
@@ -32,7 +34,7 @@ class Camera:
         while not self._stop.is_set():
             cap = cv2.VideoCapture(self.source)
             if not cap.isOpened():
-                print(f"[{self.id}] cannot open {self.source}, retrying in 5s")
+                print(f"[{self.id}] cannot open {self.safe_source}, retrying in 5s")
                 time.sleep(5)
                 continue
             fps = cap.get(cv2.CAP_PROP_FPS) or 25
